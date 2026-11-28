@@ -246,3 +246,12 @@ undefined" Toast 噪音（2026-11-24 晚：诊断通道误触发 → 双端守�
 - 修复三件：canOpenNativePath 在 DSH_ANDROID=1 时 return true（按钮亮起）；revealNativePath 加 Android 分支发 DSH_ANDROID_REVEAL:<path>；壳层泵新增 REVEAL 处理——guest 路径映射到用户可见位置（/root/projects→/DSH/projects、/root/sdcard→/DSH/sdcard）→ ACTION_VIEW + DocumentsContract(externalstorage, primary:<rel>) MIME_TYPE_DIR 打开系统文件管理器该目录。
 - 实测：泵入 REVEAL 行 → 日志 revealed /root/projects -> /storage/emulated/0/DSH/projects → 系统打开方式弹窗（文件/Acode/WPS 可选，选一次记住）。内部-only 路径（.dsh 等）无共享视图 → 通知提示。
 - 注意：DSH_ANDROID_OPEN 对目录时改走 revealGuestDir（FileViewerActivity 只吃文件）。
+
+
+## QEMU arm64 验证（2026-11-28：Docker binfmt 打包验收工具）
+
+- 动机：模拟器（雷电）已从 PC 卸载且 x86+ARM 转译对 arm64-only APK 保真度不足；改用 Docker --platform linux/arm64 + tonistiigi/binfmt(QEMU) 直接运行 appliance 真实二进制。
+- 验证（全过）：arm64 node v24.9.0 执行；canOpenNativePath=true（DSH_ANDROID 补丁在真实解析链生效）；revealNativePath/openNativeTextFile 在位；userInfo 正常。fileManager=explorer 是 Docker WSL2 内核的 isWsl 误判（qemu 环境假象，真机无 WSL）。
+- **重大发现：appliance tar 是多流拼接格式**（ubuntu-base 层 + /node 层 + preload 层，零块分隔）。普通 tar -xf 只解第一流（假象：以为 tar 缺 preload/缺 node）；设备端 TarExtractor 处理全部流（58180 条目）。**验收 tar 必须用 tar --ignore-zeros**——打包链从未坏过，坏的是验证方法。
+- 局限如实：qemu-user 验不了 proot 的 ptrace 行为（qemu-user 不支持 ptrace 程序）——proot 链路仍以真机为准。
+- 验收器化：b2 产出后跑本探针（qemu 容器 + canOpenNativePath + 文件计数）可作为打包验收步骤。
