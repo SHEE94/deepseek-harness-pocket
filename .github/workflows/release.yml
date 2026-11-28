@@ -30,7 +30,7 @@ jobs:
         env:
           APPLIANCE_VERSION: ${{ github.ref_name || inputs.tag }}
         run: bash scripts/b1-build-appliance.sh
-      - name: Runtime smoke — container serves the GUI before we ship it
+      - name: "Runtime smoke - container serves the GUI before we ship it"
         run: |
           set -euo pipefail
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^dsh-appliance:' | head -1)
@@ -135,7 +135,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch + SHA-verify (smoke skipped: GH ARM runner kernel blocks proot ptrace)
+      - name: "Fetch + SHA-verify (smoke skipped - GH ARM runner kernel blocks proot ptrace)"
         # 取包/SHA/RUNPATH 补丁在此全链跑（arm64 容器已复刻验证）；ptrace 冒烟
         # 在 GH ARM runner 的内核上被拒。运行时等价冒烟 = 壳每次 spawn 引擎时
         # 的真实 proot 启动（真机验证过的同一管线产物）。
