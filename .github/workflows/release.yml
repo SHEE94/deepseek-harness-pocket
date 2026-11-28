@@ -77,12 +77,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p android-shell/app/src/main/assets
-          cp /tmp/appdist/dist/dsh-appliance-rootfs.tar android-shell/app/src/main/assets/
-          if [ -f /tmp/appdist/dist/proot-bundle.tar ]; then
-            cp /tmp/appdist/dist/proot-bundle.tar android-shell/app/src/main/assets/
-          else
-            gunzip -c /tmp/appdist/dist/proot-bundle.tar.gz > android-shell/app/src/main/assets/proot-bundle.tar
-          fi
+          # b1 的产物名带版本（dsh-appliance-<VER>-rootfs.tar.gz）；壳契约名固定
+          # （dsh-appliance-rootfs.tar）——解压并落契约名，再重算 sums。
+          A=$(ls /tmp/appdist/dist/dsh-appliance-*-rootfs.tar.gz | head -1)
+          gunzip -c "$A" > android-shell/app/src/main/assets/dsh-appliance-rootfs.tar
+          gunzip -c /tmp/appdist/dist/proot-bundle.tar.gz > android-shell/app/src/main/assets/proot-bundle.tar
           ( cd android-shell/app/src/main/assets && sha256sum dsh-appliance-rootfs.tar proot-bundle.tar > SHA256SUMS.txt )
           ls -la android-shell/app/src/main/assets/
       # 骨架阶段：debug 签名可装可用。生产分发 = 自行配置 keystore 重签（RELEASE_NOTES 有步骤）。
