@@ -50,6 +50,13 @@ RUN set -eux; \
       console.log('dsh', p.version)"; \
     command -v dsh
 
+# DSH-Android native-bridge patches: every desktop-assumption call site
+# (xdg-open / display / can-open) must route through the DSH_ANDROID stdout
+# bridge or the shell's phone-control integrations stay dead (buttons grey,
+# config viewer 501). Idempotent + fail-loud on upstream drift.
+COPY scripts/patch-guest-modules.py /usr/local/lib/dsh-appliance/patch-guest-modules.py
+RUN node -e "console.log(require('fs').realpathSync(process.execPath))" &&     G=$(npm root -g) && python3 /usr/local/lib/dsh-appliance/patch-guest-modules.py "$G"
+
 # —— 移动端 UX 插件预置（安装 + 激活）——
 COPY mobile-comfort /opt/dsh-plugins/dsh-mobile-comfort
 COPY scripts/seed-mobile-comfort.mjs /usr/local/lib/dsh-appliance/seed-mobile-comfort.mjs
