@@ -1,0 +1,12 @@
+{
+  "name": "@dsh/android-cua",
+  "version": "0.1.0",
+  "description": "DSH Computer-Use provider for Android: routes the official CUA tool set through the accessibility HTTP bridge (127.0.0.1:3081).",
+  "type": "module",
+  "exports": {
+    ".": "./lib/index.js",
+    "./adapter": "./lib/adapter.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {}
+}
