@@ -55,7 +55,8 @@ RUN set -eux; \
 # bridge or the shell's phone-control integrations stay dead (buttons grey,
 # config viewer 501). Idempotent + fail-loud on upstream drift.
 COPY scripts/patch-guest-modules.py /usr/local/lib/dsh-appliance/patch-guest-modules.py
-RUN node -e "console.log(require('fs').realpathSync(process.execPath))" &&     G=$(npm root -g) && python3 /usr/local/lib/dsh-appliance/patch-guest-modules.py "$G"
+RUN node -e "console.log(require('fs').realpathSync(process.execPath))" &&     # rc.5 的 npm 布局是嵌套式：dsh 包的依赖在 dsh 包自己的 node_modules 里
+    G="$(npm root -g)/@deepseek-ai/dsh/node_modules" && python3 /usr/local/lib/dsh-appliance/patch-guest-modules.py "$G"
 
 # —— 移动端 UX 插件预置（安装 + 激活）——
 COPY mobile-comfort /opt/dsh-plugins/dsh-mobile-comfort
