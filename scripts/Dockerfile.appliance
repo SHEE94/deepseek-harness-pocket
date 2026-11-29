@@ -12,7 +12,15 @@ ARG DSH_VERSION=latest
 ARG USE_CN_MIRROR=0
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# CN-direct apt mirror over plain HTTP: https mirrors break under the
+# user's VPN TUN interception (unknown issuer), and ports.ubuntu.com runs
+# at ~75 kB/s which flaked mid-download under buildx (exit 100). USTC http:
+# 854 kB/s, direct.
+RUN sed -i 's|http://ports.ubuntu.com/ubuntu-ports|http://mirrors.ustc.edu.cn/ubuntu-ports|g' \
+      /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null; \
+    sed -i 's|http://ports.ubuntu.com/ubuntu-ports|http://mirrors.ustc.edu.cn/ubuntu-ports|g' \
+      /etc/apt/sources.list 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl xz-utils git build-essential python3 \
       ripgrep tmux procps iproute2 less openssh-client \
  && rm -rf /var/lib/apt/lists/* \
