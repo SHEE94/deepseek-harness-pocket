@@ -92,6 +92,15 @@ patch(
     'id: "filemanager",\n\t\tplatforms: { linux: spec({\n\t\t\tkind: "fixed"',
 )
 
+# ---- 2b) dsh-cua: relax the screenshot modality gate on Android ----
+CUA = '@deepseek-ai/dsh-cua/lib/index.js'
+patch(
+    CUA,
+    'if (!info.inputModalities?.includes("image")) throw new Error(`CUA screenshots require model "${model}" to declare image input`);',
+    'if (!info.inputModalities?.includes("image") && process.env.DSH_ANDROID !== "1") throw new Error(`CUA screenshots require model "${model}" to declare image input`);',
+    'DSH_ANDROID !== "1") throw new Error',
+)
+
 # ---- 3) api-session-controller: workspaceDesktop unconditional on Android ----
 ASC = "@deepseek-ai/dsh-api-session-controller/lib/index.js"
 patch(
