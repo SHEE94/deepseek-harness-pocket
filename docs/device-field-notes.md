@@ -255,3 +255,13 @@ undefined" Toast 噪音（2026-11-24 晚：诊断通道误触发 → 双端守�
 - **重大发现：appliance tar 是多流拼接格式**（ubuntu-base 层 + /node 层 + preload 层，零块分隔）。普通 tar -xf 只解第一流（假象：以为 tar 缺 preload/缺 node）；设备端 TarExtractor 处理全部流（58180 条目）。**验收 tar 必须用 tar --ignore-zeros**——打包链从未坏过，坏的是验证方法。
 - 局限如实：qemu-user 验不了 proot 的 ptrace 行为（qemu-user 不支持 ptrace 程序）——proot 链路仍以真机为准。
 - 验收器化：b2 产出后跑本探针（qemu 容器 + canOpenNativePath + 文件计数）可作为打包验收步骤。
+
+
+## CI 发布链贯通（2026-11-29：v0.1.2 全绿发布）
+
+- **里程碑：首个正式 Release 发布成功**（tag -> 全部 job 绿 -> 11 资产上线：dsh-android APK 511MB + appliance tar.gz/oci + proot bundle + installer 三件 + 三份 SHA256SUMS）。
+- CI 排障四连（每轮一个新坑，全部靠本地 buildx 复刻定位，无需 CI 日志）：①shell 只下载了 appliance 产物，proot bundle 在另一 job -> needs:[appliance,proot] + 双下载；②b1 产物名带版本（dsh-appliance-<VER>-rootfs.tar.gz）vs 壳契约名 -> gunzip+落契约名+重算 sums；③step 名含裸冒号破坏 YAML（actionlint 抓到）-> 引号；④Dockerfile 注释切断 RUN 续行（buildx 抓到 unknown instruction）。
+- 网络坑：apt https 在用户 VPN TUN 拦截下全部 cert-fail（unknown issuer）；ports.ubuntu.com 直连 75 kB/s 且 buildx 中途断裂（exit 100）。终解：**USTC ubuntu-ports 走 plain HTTP 直连 854 kB/s**。
+- **补丁固化完成**：scripts/patch-guest-modules.py（幂等 + fail-loud，8 处补丁）进入 Dockerfile.appliance 构建链（在全局 dsh 装机后、冒烟前运行）——CI 构建的 appliance 与本地构建同权。rc.5 npm 布局是嵌套式：目标 root = npm root -g/@deepseek-ai/dsh/node_modules（复刻测试验证）。
+- 工具链：本地 buildx --platform linux/arm64（binfmt 已装）= CI appliance 构建的 1:1 复刻器，排障不需要 CI 日志；actionlint 校 yml；run-as 下 heredoc 不可用。
+- 遗留：released APK 的 guest 未含 @dsh/android-bridge 插件重放外的 UI 侧验证（新用户首启后插件自动重放待实测）；魅族兼容性、多模态回传、M3 悬浮球照旧排队。
