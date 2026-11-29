@@ -257,9 +257,7 @@ undefined" Toast 噪音（2026-11-24 晚：诊断通道误触发 → 双端守�
 - 验收器化：b2 产出后跑本探针（qemu 容器 + canOpenNativePath + 文件计数）可作为打包验收步骤。
 
 
-## CI 发布链贯通（2026-11-29：v0.1.2 全绿发布）
-
-- **里程碑：首个正式 Release 发布成功**（tag -> 全部 job 绿 -> 11 资产上线：dsh-android APK 511MB + appliance tar.gz/oci + proot bundle + installer 三件 + 三份 SHA256SUMS）。
+## CI 发布链贯通（2026-11-29：v0.1.2 全绿发布）- **里程碑：首个正式 Release 发布成功**（tag -> 全部 job 绿 -> 11 资产上线：dsh-android APK 511MB + appliance tar.gz/oci + proot bundle + installer 三件 + 三份 SHA256SUMS）。
 - CI 排障四连（每轮一个新坑，全部靠本地 buildx 复刻定位，无需 CI 日志）：①shell 只下载了 appliance 产物，proot bundle 在另一 job -> needs:[appliance,proot] + 双下载；②b1 产物名带版本（dsh-appliance-<VER>-rootfs.tar.gz）vs 壳契约名 -> gunzip+落契约名+重算 sums；③step 名含裸冒号破坏 YAML（actionlint 抓到）-> 引号；④Dockerfile 注释切断 RUN 续行（buildx 抓到 unknown instruction）。
 - 网络坑：apt https 在用户 VPN TUN 拦截下全部 cert-fail（unknown issuer）；ports.ubuntu.com 直连 75 kB/s 且 buildx 中途断裂（exit 100）。终解：**USTC ubuntu-ports 走 plain HTTP 直连 854 kB/s**。
 - **补丁固化完成**：scripts/patch-guest-modules.py（幂等 + fail-loud，8 处补丁）进入 Dockerfile.appliance 构建链（在全局 dsh 装机后、冒烟前运行）——CI 构建的 appliance 与本地构建同权。rc.5 npm 布局是嵌套式：目标 root = npm root -g/@deepseek-ai/dsh/node_modules（复刻测试验证）。
@@ -274,3 +272,9 @@ undefined" Toast 噪音（2026-11-24 晚：诊断通道误触发 → 双端守�
 - **硬性前置**：会话模型必须声明 inputModalities 含 image（无视觉模型的会话 screenshot 直接报错）；部署需挂 attachments 服务（attachment-local，已有）。
 - **profile 依赖**：@deepseek-ai/dsh-cua + dsh-computer-use + schemastery @rc.5 进 profile package.json（pnpm install 后可解析且防剪除）。**rc.5 npm 布局是嵌套式**：依赖在 dsh 包自己的 node_modules 里——patch 目标 root = npm root -g/@deepseek-ai/dsh/node_modules。
 - **待部署**：平板无线调试休眠；部署序列 = 推 acua 三件 + profile package.json（含 cua deps）→ pnpm install（重建 .pnpm 虚拟 store，会把手工目录剪掉 → 随后重放 @dsh/android-bridge + @dsh/android-cua 两目录）→ 重启 → 日志验 cua provider 注册 + cua 工具在位。
+
+## v0.1.2 最终全绿发布（2026-11-30：CI 五 job 全 success）
+
+- 最后一轮修复：apt 镜像切换**条件化**（USE_CN_MIRROR=1 才切 USTC http；CI 的 GitHub 机房直连 ports.ubuntu.com 原生快——我无条件切 USTC 反而把 CI 的 appliance 打挂，教训：**镜像优化必须按环境开关，不能无脑全局化**）。
+- 终局：tag v0.1.2 -> proot/appliance/installer/shell/publish 五 job 全 success -> **v0.1.2 正式发布，11 资产**（dsh-android-v0.1.2.apk 511MB 含 CI 构建的带补丁 appliance + 烤资产 + 新 keystore 签名）。
+- CI 教训汇总：本地 buildx 复刻 = CI 排障的 1:1 镜像（注释切断 RUN 续行这类错误 CI 只给 startup_failure，本地直接可见）；actionlint 防 YAML 裸冒号；tag 重推被 GitHub 去重时换 tag 号（v0.1.1 -> v0.1.2）。
