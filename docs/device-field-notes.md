@@ -265,3 +265,12 @@ undefined" Toast 噪音（2026-11-24 晚：诊断通道误触发 → 双端守�
 - **补丁固化完成**：scripts/patch-guest-modules.py（幂等 + fail-loud，8 处补丁）进入 Dockerfile.appliance 构建链（在全局 dsh 装机后、冒烟前运行）——CI 构建的 appliance 与本地构建同权。rc.5 npm 布局是嵌套式：目标 root = npm root -g/@deepseek-ai/dsh/node_modules（复刻测试验证）。
 - 工具链：本地 buildx --platform linux/arm64（binfmt 已装）= CI appliance 构建的 1:1 复刻器，排障不需要 CI 日志；actionlint 校 yml；run-as 下 heredoc 不可用。
 - 遗留：released APK 的 guest 未含 @dsh/android-bridge 插件重放外的 UI 侧验证（新用户首启后插件自动重放待实测）；魅族兼容性、多模态回传、M3 悬浮球照旧排队。
+
+## B 方案落地：@dsh/android-cua（2026-11-29：官方 CUA 管线的 Android provider）
+
+- **子代理架构分析确认**：dsh-cua 的 provider 不是 native 二进制强绑——installCua 把"进程/连接"抽象成 backend.createChannel（JSONL stdio），"截图"抽象成"PNG base64 + 像素尺寸 + bounds"回调。**纯 JS 适配器子进程即可**：stdin 读 {id,method,params}，内部 fetch 无障碍桥，stdout 写 {id,result}。
+- **实现**（plugins/android-cua，源码入库）：package.json + lib/index.js（cordis apply：new ComputerUseRegistry(ctx) 挂独占槽 → installCua(ctx, config, backend)，backend 含 helperPath/createChannel/guidance/capabilities/permissionParameters）+ lib/adapter.js（op 映射：screenshot→/screenshot（PNG base64+IHDR 读像素尺寸）、click→/tap、scroll/drag→/swipe、typeText→/text、pressKey→/key、getState→/tree、getApp→authorization.id=sha256(packageName) 64hex）。
+- **截图→模型五跳**（官方管线全复用）：cua 工具 execute → adapter → PNG → admitEncodedImages（attachments.saveImages）→ readImageRequest（按模型 target 缩放）→ **tool result 带 {type:"image", attachment} 块** → llm-deepseek imageRefs 抽取（user 与 tool 消息都允许带图）。
+- **硬性前置**：会话模型必须声明 inputModalities 含 image（无视觉模型的会话 screenshot 直接报错）；部署需挂 attachments 服务（attachment-local，已有）。
+- **profile 依赖**：@deepseek-ai/dsh-cua + dsh-computer-use + schemastery @rc.5 进 profile package.json（pnpm install 后可解析且防剪除）。**rc.5 npm 布局是嵌套式**：依赖在 dsh 包自己的 node_modules 里——patch 目标 root = npm root -g/@deepseek-ai/dsh/node_modules。
+- **待部署**：平板无线调试休眠；部署序列 = 推 acua 三件 + profile package.json（含 cua deps）→ pnpm install（重建 .pnpm 虚拟 store，会把手工目录剪掉 → 随后重放 @dsh/android-bridge + @dsh/android-cua 两目录）→ 重启 → 日志验 cua provider 注册 + cua 工具在位。
