@@ -113,25 +113,23 @@ const OPS = {
 };
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
-let busy = null;
-rl.on("line", async (line) => {
+// serial queue: the NativeClient sends one request at a time, but back-to-back
+// stdin frames must QUEUE (not drop) - a NATIVE_BUSY reply breaks the caller.
+let chain = Promise.resolve();
+rl.on("line", (line) => {
   let frame;
   try { frame = JSON.parse(line); } catch { return; }
   if (frame.type === "cancel") return; // best effort: let the in-flight request finish
   if (frame.method === undefined) return;
-  if (busy) {
-    process.stdout.write(JSON.stringify({ id: frame.id, error: { code: "NATIVE_BUSY", message: "serial adapter: one request at a time" } }) + "\n");
-    return;
-  }
-  busy = frame.id;
-  try {
-    const op = OPS[frame.method] || null;
-    if (!op) throw Object.assign(new Error("unsupported method " + frame.method), { code: "NATIVE_UNSUPPORTED" });
-    const result = await op(frame.params || {});
-    if (frame.method === "screenshot") { /* result already shaped */ }
-    process.stdout.write(JSON.stringify({ id: frame.id, result }) + "\n");
-  } catch (e) {
-    process.stdout.write(JSON.stringify({ id: frame.id, error: { code: e.code || "NATIVE_ERROR", message: String(e.message).slice(0, 200) } }) + "\n");
-  } finally { busy = null; }
+  chain = chain.then(async () => {
+    try {
+      const op = OPS[frame.method] || null;
+      if (!op) throw Object.assign(new Error("unsupported method " + frame.method), { code: "NATIVE_UNSUPPORTED" });
+      const result = await op(frame.params || {});
+      process.stdout.write(JSON.stringify({ id: frame.id, result }) + "\n");
+    } catch (e) {
+      process.stdout.write(JSON.stringify({ id: frame.id, error: { code: e.code || "NATIVE_ERROR", message: String(e.message).slice(0, 200) } }) + "\n");
+    }
+  });
 });
 process.on("close", () => process.exit(0));
