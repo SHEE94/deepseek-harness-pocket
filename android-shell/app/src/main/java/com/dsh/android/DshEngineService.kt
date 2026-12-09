@@ -156,6 +156,7 @@ class DshEngineService : Service() {
             // assets. Stamp mismatch (fresh rootfs/bundle) also lifts the halt —
             // new assets are exactly the operator action rescue mode asks for.
             if (!AssetInstaller.isReady(this) || !AssetInstaller.stampMatchesPublic(this)) {
+                stageLock.set(true)
                 try {
                     updateNotification(AssetInstaller.stageIfNeeded(this) { updateNotification(it) })
                     ladder.liftHaltForNewAssets()
@@ -164,9 +165,17 @@ class DshEngineService : Service() {
                     updateNotification("资产缺失：${e.message}")
                     awaitActionOr(30_000L)
                     continue
+                } finally {
+                    stageLock.set(false)
                 }
             }
             android.util.Log.i("dsh-loop", "cycle halted=${ladder.isHalted()} ready=${AssetInstaller.isReady(this)}")
+            // bridge watchdog: the sync thread must never die silently (a dead
+            // sync = user edits stranded on one side = the data-loss pattern).
+            if (running.get() && bridgeThread?.isAlive != true) {
+                android.util.Log.w("dsh-loop", "sync bridge thread died - restarting")
+                startStorageBridge()
+            }
             // In-app DSH update (dsh-update-*.tar.gz in incoming): applied
             // natively BEFORE any respawn decision; destroy() makes the NEXT
             // cycle's spawn load the fresh engine modules.
@@ -281,9 +290,12 @@ class DshEngineService : Service() {
         bridgeThread = Thread {
             android.util.Log.i("dsh-loop", "bridge v2 start (dedicated dirs, atomic, no-delete)")
             while (running.get() && !Thread.currentThread().isInterrupted) {
-                if (android.os.Environment.isExternalStorageManager()) {
+                // stage/sync mutex: never touch the tree mid re-stage
+                if (android.os.Environment.isExternalStorageManager() && !stageLock.get()) {
                     for ((h, g) in bridgePairs) {
-                        runCatching { syncDir(h, g) }
+                        runCatching { syncDir(h, g) }.onFailure {
+                            android.util.Log.e("dsh-loop", "sync pair failed: ${it.message}")
+                        }
                     }
                 }
                 Thread.sleep(10_000)
@@ -297,26 +309,45 @@ class DshEngineService : Service() {
     private fun syncDir(host: File, guest: File) {
         if (!host.isDirectory) host.mkdirs()
         if (!guest.isDirectory) guest.mkdirs()
-        copyAllSafe(host, guest, 0)
-        copyAllSafe(guest, host, 0)
+        copyAllSafe(host, guest, 0, "host")
+        copyAllSafe(guest, host, 0, "guest")
+        cleanupPartFiles(host)
+        cleanupPartFiles(guest)
     }
 
-    private fun copyAllSafe(src: File, dst: File, depth: Int) {
+    private fun copyAllSafe(src: File, dst: File, depth: Int, side: String) {
         if (depth > 12) return
         src.listFiles()?.forEach { f ->
             if (f.name.startsWith(".")) return@forEach
+            // never propagate our own transient/conflict artifacts
+            if (f.name.endsWith(".dshpart") || f.name.contains(".conflict-")) return@forEach
             if (f.isDirectory) {
                 val d = File(dst, f.name)
                 if (!d.isDirectory) d.mkdirs()
-                copyAllSafe(f, d, depth + 1)
+                copyAllSafe(f, d, depth + 1, side)
             } else {
                 val t = File(dst, f.name)
                 if (!t.exists() || t.lastModified() < f.lastModified() || t.length() != f.length()) {
+                    // conflict preservation: the destination changed since our
+                    // last sync (its recorded mtime:size no longer matches) while
+                    // the source changed too - keep the edited copy as a
+                    // .conflict-<time> twin instead of silently destroying it.
+                    val last = syncJournal[t.absolutePath]
+                    if (t.exists() && last != null && last != "${t.lastModified()}:${t.length()}") {
+                        val ts = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())
+                        val conflict = File(dst, "${f.name}.conflict-$ts")
+                        if (runCatching { t.copyTo(conflict, overwrite = false) }.isSuccess) {
+                            android.util.Log.w("dsh-loop", "sync conflict preserved: ${conflict.name}")
+                        }
+                    }
                     // atomic: never leave a partial file as the final name
                     val part = File(dst, f.name + ".dshpart")
                     runCatching {
                         f.inputStream().use { ins -> part.outputStream().use { out -> ins.copyTo(out, 1 shl 16) } }
-                        part.setLastModified(f.lastModified())
+                        if (!part.setLastModified(f.lastModified()) && !loggedSetLastModifiedFail) {
+                            loggedSetLastModifiedFail = true
+                            android.util.Log.w("dsh-loop", "part.setLastModified failed (FUSE?) - file re-copies each tick")
+                        }
                         if (!part.renameTo(t)) {
                             t.delete()
                             part.renameTo(t)
@@ -324,13 +355,42 @@ class DshEngineService : Service() {
                     }.onFailure {
                         runCatching { part.delete() }
                     }
+                    // record both sides as in-sync for this file
+                    if (t.exists()) {
+                        syncJournal[t.absolutePath] = "${t.lastModified()}:${t.length()}"
+                        syncJournal[f.absolutePath] = "${f.lastModified()}:${f.length()}"
+                    }
+                } else {
+                    // in-sync: refresh the journal record for both sides
+                    syncJournal[t.absolutePath] = "${t.lastModified()}:${t.length()}"
+                    syncJournal[f.absolutePath] = "${f.lastModified()}:${f.length()}"
                 }
             }
+        }
+    }
+
+    /** Delete abandoned .dshpart writes (a crash between write and rename). */
+    private fun cleanupPartFiles(root: File, depth: Int = 0) {
+        if (depth > 12) return
+        root.listFiles()?.forEach { f ->
+            if (f.isDirectory) cleanupPartFiles(f, depth + 1)
+            else if (f.name.endsWith(".dshpart") && f.lastModified() < System.currentTimeMillis() - 120_000) f.delete()
         }
     }
     // lazy: applicationContext is NOT attached during Service field-init —
     // an eager initializer NPE'd onCreate (device-proven).
     private val nativeBridge by lazy { NativeBridgeServer(applicationContext.filesDir) }
+
+    // ---- storage-bridge hardening ----
+    // stage/sync mutual exclusion: the sync bridge must never touch the tree
+    // while the re-stage wipes/rebuilds it (partial-tree sync = data loss).
+    private val stageLock = java.util.concurrent.atomic.AtomicBoolean(false)
+    // last-seen "mtime:size" per absolute path, both sides - the both-changed
+    // conflict detector. In-memory: after an app restart the journal resets and
+    // the first tick re-baselines (newer-wins), which is the documented safe
+    // fallback.
+    private val syncJournal = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile private var loggedSetLastModifiedFail = false
 
     private var bridgeThread: Thread? = null
 
